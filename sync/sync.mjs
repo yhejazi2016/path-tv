@@ -8,6 +8,7 @@
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isPaidRestream } from "./blocklist.mjs";
 
 const API = "https://iptv-org.github.io/api";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,8 +84,14 @@ async function main() {
   }
 
   let list = [];
+  let paid = 0;
   for (const [id, ss] of byChannel) {
     const c = chById.get(id);
+    // Skip unofficial restreams of subscription networks (see blocklist.mjs).
+    if (isPaidRestream(c.name, ss.map((s) => s.url))) {
+      paid++;
+      continue;
+    }
     ss.sort(
       (a, b) =>
         Number(b.url.startsWith("https")) - Number(a.url.startsWith("https")) || QUALITY(b.quality) - QUALITY(a.quality),
@@ -156,6 +163,7 @@ async function main() {
     JSON.stringify({ updated: new Date().toISOString(), channels: list.length, countries: countryIndex.length, checked: CHECK }),
   );
 
+  console.log(`Skipped ${paid} restreams of paid networks.`);
   console.log(`Done: ${list.length} channels in ${countryIndex.length} countries → ${outDir}`);
 }
 
