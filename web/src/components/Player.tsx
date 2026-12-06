@@ -1,7 +1,7 @@
 "use client";
 
 import Hls from "hls.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel } from "@/lib/data";
 
 type Status = "loading" | "playing" | "error" | "insecure";
@@ -12,16 +12,24 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
   const [idx, setIdx] = useState(0);
   const [playingAt, setPlayingAt] = useState<number | null>(null);
 
-  // Browsers block http media on https pages (mixed content): skip those sources.
+  // Browsers block http media on https pages (mixed content). Instead of skipping those
+  // sources, try the same address over https: many stream servers answer on both.
   const secure = typeof location !== "undefined" && location.protocol === "https:";
-  const playable = (url: string) => !(secure && url.startsWith("http:"));
-  const n = channel.sources.length;
-  let eff = idx;
-  while (eff < n && !playable(channel.sources[eff].url)) eff++;
+  const sources = useMemo(
+    () =>
+      channel.sources.map((s) =>
+        secure && s.url.startsWith("http:") ? { ...s, url: "https:" + s.url.slice(5), upgraded: true } : s,
+      ),
+    [channel, secure],
+  );
+  const n = sources.length;
+  const eff = idx;
 
+  // All sources failed: if any was an http link, it most likely works in the Android app,
+  // which is allowed to play http streams.
   const status: Status =
     eff >= n
-      ? channel.sources.every((s) => !playable(s.url)) && n > 0
+      ? sources.some((s) => "upgraded" in s)
         ? "insecure"
         : "error"
       : playingAt === eff
@@ -30,7 +38,7 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
 
   useEffect(() => {
     const video = videoRef.current;
-    const src = channel.sources[eff];
+    const src = sources[eff];
     if (!video || !src) return;
 
     let hls: Hls | null = null;
@@ -72,7 +80,7 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
       video.removeAttribute("src");
       video.load();
     };
-  }, [channel, eff]);
+  }, [sources, eff]);
 
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/10">
@@ -105,9 +113,9 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
       )}
       {status === "insecure" && (
         <Overlay>
-          <p className="text-lg font-semibold">هذه القناة تعمل في تطبيق أندرويد فقط</p>
+          <p className="text-lg font-semibold">شاهد هذه القناة في تطبيق أندرويد</p>
           <p className="mt-1 max-w-sm text-center text-sm text-white/60">
-            رابط البث غير آمن (http) والمتصفح يمنع تشغيله داخل موقع آمن.
+            رابط البث غير مشفّر (http)، والمتصفحات تمنع تشغيله داخل موقع آمن (https). التطبيق يشغّله بدون مشكلة.
           </p>
           <button onClick={onClose} className="mt-4 rounded-full bg-emerald-500 px-5 py-2 text-sm text-black hover:bg-emerald-400">
             الرجوع للرئيسية
@@ -124,9 +132,9 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
         ✕
       </button>
 
-      {channel.sources.length > 1 && (
+      {n > 1 && eff < n && (
         <div className="absolute left-3 top-3 flex gap-1">
-          {channel.sources.map((s, i) => (
+          {sources.map((s, i) => (
             <button
               key={i}
               onClick={() => setIdx(i)}
