@@ -1,0 +1,12 @@
+{
+  "name": "Path TV",
+  "short_name": "Path TV",
+  "description": "قنوات العالم مجاناً",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#0b0f17",
+  "icons": [{ "src": "favicon.ico", "sizes": "48x48", "type": "image/x-icon" }]
+}

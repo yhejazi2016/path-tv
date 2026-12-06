@@ -1,0 +1,19 @@
+node_modules/
+.claude/
+
+# web
+web/.next/
+web/out/
+web/public/data/
+web/next-env.d.ts
+web/*.tsbuildinfo
+.env*
+
+# android (see also android/.gitignore)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+*.keystore
+*.jks
