@@ -1,14 +1,21 @@
 package com.pathtv.app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,13 +30,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +84,10 @@ import com.pathtv.app.data.Source
 import com.pathtv.app.ui.ChannelLogo
 import com.pathtv.app.ui.Emerald
 import com.pathtv.app.ui.PathTheme
+import com.pathtv.app.ui.RecRed
+import com.pathtv.app.record.RecordService
+import com.pathtv.app.record.Recordings
+import com.pathtv.app.record.formatDuration
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 
@@ -115,6 +131,31 @@ private fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) } // bump to retry from the start
     var status by remember { mutableStateOf(Status.Loading) }
     var controlsVisible by remember { mutableStateOf(true) }
+
+    // Recording
+    val recordings = remember { Recordings.get(ctx) }
+    val activeRec by recordings.active.collectAsState()
+    val recordingThis = activeRec?.channelId == channel.id
+    var recDialog by remember { mutableStateOf(false) }
+    var pendingMinutes by remember { mutableStateOf<Int?>(null) }
+    val startRecording: (Int) -> Unit = { minutes ->
+        channel.sources.getOrNull(idx)?.let { RecordService.start(ctx, channel, it, minutes) }
+        recordings.noticeShown = true
+        Toast.makeText(ctx, "بدأ التسجيل، يمكنك متابعته من الإشعارات", Toast.LENGTH_SHORT).show()
+    }
+    // Ask for notifications (Android 13+) so the recording's progress and stop button show up.
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pendingMinutes?.let(startRecording)
+        pendingMinutes = null
+    }
+    val onRecordClick: () -> Unit = {
+        val other = activeRec
+        when {
+            recordingThis -> RecordService.stop(ctx)
+            other != null -> Toast.makeText(ctx, "يوجد تسجيل جارٍ لقناة ${other.channel}، أوقفه أولاً", Toast.LENGTH_LONG).show()
+            else -> recDialog = true
+        }
+    }
 
     val player = remember { ExoPlayer.Builder(ctx).build().apply { playWhenReady = true } }
 
@@ -219,6 +260,11 @@ private fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
                         }
                     }
                 }
+                if (recordingThis) {
+                    RecChip(activeRec!!.startedAt, activeRec!!.saving, onClick = onRecordClick)
+                } else {
+                    IconButton(onClick = onRecordClick) { Icon(Icons.Filled.FiberManualRecord, "تسجيل", tint = RecRed) }
+                }
                 IconButton(onClick = { library.toggleFavorite(channel) }) {
                     Icon(
                         if (isFav) Icons.Filled.Star else Icons.Filled.StarBorder,
@@ -227,6 +273,46 @@ private fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
                     )
                 }
             }
+        }
+
+        // Keep a small REC mark on screen while the controls are hidden.
+        if (recordingThis && !(controlsVisible || status != Status.Playing)) {
+            Box(Modifier.align(Alignment.TopEnd).padding(14.dp)) {
+                RecChip(activeRec!!.startedAt, activeRec!!.saving, onClick = onRecordClick)
+            }
+        }
+
+        if (recDialog) {
+            AlertDialog(
+                onDismissRequest = { recDialog = false },
+                title = { Text("تسجيل ${channel.name}") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("يستمر التسجيل في الخلفية حتى لو أغلقت التطبيق، ويُحفظ في المعرض داخل مجلد Movies/PathTV.")
+                        if (!recordings.noticeShown) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("للاستخدام الشخصي فقط، لا تُعِد نشر ما تسجّله.", color = Color(0xFFFBBF24), fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        listOf(0 to "حتى أوقفه", 30 to "30 دقيقة", 60 to "ساعة", 120 to "ساعتان").forEach { (m, label) ->
+                            OutlinedButton(
+                                onClick = {
+                                    recDialog = false
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        pendingMinutes = m
+                                        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        startRecording(m)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(label) }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { recDialog = false }) { Text("إلغاء") } },
+            )
         }
 
         if (status == Status.Error) {
@@ -249,6 +335,29 @@ private fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecChip(startedAt: Long, saving: Boolean, onClick: () -> Unit) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAt) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(RecRed)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White))
+        Spacer(Modifier.width(6.dp))
+        Text(if (saving) "حفظ…" else "REC ${formatDuration(now - startedAt)}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 

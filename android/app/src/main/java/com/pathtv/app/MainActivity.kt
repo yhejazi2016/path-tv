@@ -1,5 +1,6 @@
 package com.pathtv.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,13 +12,16 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +39,7 @@ import com.pathtv.app.ui.CountriesScreen
 import com.pathtv.app.ui.Emerald
 import com.pathtv.app.ui.MainViewModel
 import com.pathtv.app.ui.PathTheme
+import com.pathtv.app.ui.RecordingsScreen
 import com.pathtv.app.ui.SavedScreen
 import com.pathtv.app.ui.SearchScreen
 import com.pathtv.app.ui.Surface1
@@ -45,12 +50,22 @@ private val tabs = listOf(
     Tab("countries", "الدول", Icons.Filled.Public),
     Tab("favorites", "المفضلة", Icons.Filled.Star),
     Tab("recent", "مؤخراً", Icons.Filled.History),
+    Tab("recordings", "تسجيلاتي", Icons.Filled.VideoLibrary),
     Tab("search", "بحث", Icons.Filled.Search),
 )
 
 class MainActivity : ComponentActivity() {
+    // Tab to open, e.g. "recordings" when coming from a recording notification.
+    private val requestedTab = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        requestedTab.value = intent.getStringExtra(EXTRA_TAB)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedTab.value = intent.getStringExtra(EXTRA_TAB)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(0xFF121826.toInt()),
@@ -62,6 +77,18 @@ class MainActivity : ComponentActivity() {
                 val entry by nav.currentBackStackEntryAsState()
                 val favorites by vm.library.favorites.collectAsState()
                 val recent by vm.library.recent.collectAsState()
+                val tabRequest by requestedTab
+
+                val openTab: (String) -> Unit = { route ->
+                    nav.navigate(route) {
+                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+                LaunchedEffect(tabRequest) {
+                    tabRequest?.let { openTab(it); requestedTab.value = null }
+                }
 
                 val play: (Channel) -> Unit = { ch ->
                     vm.library.addRecent(ch)
@@ -76,15 +103,9 @@ class MainActivity : ComponentActivity() {
                                     (tab.route == "countries" && entry?.destination?.route?.startsWith("channels") == true)
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = {
-                                        nav.navigate(tab.route) {
-                                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
+                                    onClick = { openTab(tab.route) },
                                     icon = { Icon(tab.icon, null) },
-                                    label = { Text(tab.label) },
+                                    label = { Text(tab.label, maxLines = 1) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = Color.Black,
                                         indicatorColor = Emerald,
@@ -108,10 +129,15 @@ class MainActivity : ComponentActivity() {
                         composable("recent") {
                             SavedScreen("شوهدت مؤخراً", recent, "لم تشاهد أي قناة بعد.", vm, play)
                         }
+                        composable("recordings") { RecordingsScreen() }
                         composable("search") { SearchScreen(vm, play) }
                     }
                 }
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_TAB = "tab"
     }
 }
