@@ -4,6 +4,9 @@ import Hls from "hls.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel } from "@/lib/data";
 
+// Stream proxy (Cloudflare Worker in proxy/), set at build time. Empty = no proxy.
+const PROXY = (process.env.NEXT_PUBLIC_PROXY_URL || "").replace(/\/$/, "");
+
 type Status = "loading" | "playing" | "error" | "insecure";
 
 // Mount with key={channel.id} so source state resets per channel.
@@ -12,14 +15,23 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
   const [idx, setIdx] = useState(0);
   const [playingAt, setPlayingAt] = useState<number | null>(null);
 
-  // Browsers block http media on https pages (mixed content). Instead of skipping those
-  // sources, try the same address over https: many stream servers answer on both.
+  // Browsers block http media on https pages (mixed content) and cannot set a custom
+  // User-Agent / Referer. Such sources go through our stream proxy when one is configured;
+  // otherwise we try the same address over https (many servers answer on both).
   const secure = typeof location !== "undefined" && location.protocol === "https:";
   const sources = useMemo(
     () =>
-      channel.sources.map((s) =>
-        secure && s.url.startsWith("http:") ? { ...s, url: "https:" + s.url.slice(5), upgraded: true } : s,
-      ),
+      channel.sources.map((s) => {
+        const http = s.url.startsWith("http:");
+        if (PROXY && ((secure && http) || s.ua || s.ref)) {
+          const p = new URLSearchParams({ url: s.url });
+          if (s.ua) p.set("ua", s.ua);
+          if (s.ref) p.set("ref", s.ref);
+          return { ...s, url: `${PROXY}/?${p}` };
+        }
+        if (secure && http) return { ...s, url: "https:" + s.url.slice(5), upgraded: true };
+        return s;
+      }),
     [channel, secure],
   );
   const n = sources.length;

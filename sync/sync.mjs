@@ -158,6 +158,19 @@ async function main() {
     JSON.stringify(categories.filter((c) => usedCats.has(c.id)).map((c) => ({ id: c.id, name: c.name }))),
   );
   await writeFile(path.join(outDir, "search.json"), JSON.stringify(search));
+
+  // Hosts the stream proxy (proxy/) may fetch: sources a browser cannot play directly,
+  // i.e. plain http, or needing a custom User-Agent / Referer.
+  const proxyHosts = new Set();
+  for (const ch of list)
+    for (const s of ch.sources)
+      if (s.url.startsWith("http:") || s.ua || s.ref) {
+        try {
+          proxyHosts.add(new URL(s.url).host);
+        } catch {}
+      }
+  await writeFile(path.join(outDir, "proxy-hosts.json"), JSON.stringify([...proxyHosts].sort()));
+
   await writeFile(
     path.join(outDir, "meta.json"),
     JSON.stringify({ updated: new Date().toISOString(), channels: list.length, countries: countryIndex.length, checked: CHECK }),

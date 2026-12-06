@@ -1,0 +1,10 @@
+name = "path-tv-proxy"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# Allow-listed stream hosts, written daily by sync/sync.mjs and published with the site.
+HOSTS_URL = "https://yhejazi2016.github.io/path-tv/data/proxy-hosts.json"
+
+# SIGNING_KEY is a secret: set it with `npx wrangler secret put SIGNING_KEY`.

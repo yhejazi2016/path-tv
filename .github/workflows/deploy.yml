@@ -45,6 +45,7 @@ jobs:
         working-directory: web
         env:
           NEXT_PUBLIC_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          NEXT_PUBLIC_PROXY_URL: https://path-tv-proxy.path-tv-proxy.workers.dev
         run: npm run build
 
       - uses: actions/upload-pages-artifact@v3
