@@ -5,7 +5,7 @@
 // Usage:  node sync/sync.mjs [outDir]        (default: web/public/data)
 //         node sync/sync.mjs --check         (also probe each stream, slow)
 
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPaidRestream } from "./blocklist.mjs";
@@ -130,8 +130,11 @@ async function main() {
   list.sort((a, b) => a.name.localeCompare(b.name));
 
   // Write per-country files + index files.
-  await rm(outDir, { recursive: true, force: true });
+  // Clear old files but keep the folders (on Windows a folder in use cannot be removed).
   await mkdir(path.join(outDir, "countries"), { recursive: true });
+  for (const dir of [outDir, path.join(outDir, "countries")])
+    for (const f of await readdir(dir, { withFileTypes: true }))
+      if (f.isFile()) await rm(path.join(dir, f.name), { force: true });
 
   const byCountry = new Map();
   for (const ch of list) {
@@ -166,7 +169,9 @@ async function main() {
     for (const s of ch.sources)
       if (s.url.startsWith("http:") || s.ua || s.ref) {
         try {
-          proxyHosts.add(new URL(s.url).host);
+          const host = new URL(s.url).host;
+          // Cloudflare Workers refuse bare IP addresses, so leave them out.
+          if (!/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(host)) proxyHosts.add(host);
         } catch {}
       }
   await writeFile(path.join(outDir, "proxy-hosts.json"), JSON.stringify([...proxyHosts].sort()));
