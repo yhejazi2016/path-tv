@@ -6,7 +6,6 @@ import type { Channel } from "@/lib/data";
 
 // Stream proxy (Cloudflare Worker in proxy/), set at build time. Empty = no proxy.
 const PROXY = (process.env.NEXT_PUBLIC_PROXY_URL || "").replace(/\/$/, "");
-const BARE_IP = /^https?:\/\/\d{1,3}(\.\d{1,3}){3}(:\d+)?\//;
 
 type Status = "loading" | "playing" | "error" | "insecure";
 
@@ -25,7 +24,7 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
       channel.sources.map((s) => {
         const http = s.url.startsWith("http:");
         // Cloudflare Workers cannot fetch bare IP addresses, so those skip the proxy.
-        if (PROXY && !BARE_IP.test(s.url) && ((secure && http) || s.ua || s.ref)) {
+        if (PROXY && ((secure && http) || s.ua || s.ref)) {
           const p = new URLSearchParams({ url: s.url });
           if (s.ua) p.set("ua", s.ua);
           if (s.ref) p.set("ref", s.ref);

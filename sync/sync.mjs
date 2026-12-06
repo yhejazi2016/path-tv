@@ -22,19 +22,28 @@ async function get(name) {
   return res.json();
 }
 
-// Probe a stream URL: true if it answers with 2xx/3xx within the timeout.
-async function alive(url, ua, referrer) {
+// Probe a stream URL. Returns true only when the link is certainly dead (gone, wrong
+// address, refused). 403s, timeouts and TLS errors are kept: they are often geo-blocks
+// or quirks of the checking machine, and the players fall back to the next source anyway.
+const DEAD_STATUS = new Set([400, 404, 410]);
+const DEAD_CODES = new Set(["ENOTFOUND", "ECONNREFUSED"]);
+async function isDead(url, ua, referrer) {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 8000);
+  const t = setTimeout(() => ctrl.abort(), 10000);
   try {
     const headers = {};
     if (ua) headers["user-agent"] = ua;
     if (referrer) headers.referer = referrer;
     const res = await fetch(url, { signal: ctrl.signal, headers, redirect: "follow" });
+    if (DEAD_STATUS.has(res.status)) return true;
+    if (res.ok && /\.m3u8?(\?|$)/i.test(url)) {
+      const head = (await res.text()).slice(0, 1024);
+      return !head.includes("#EXT"); // an HTML error page instead of a playlist
+    }
     res.body?.cancel();
-    return res.ok;
-  } catch {
     return false;
+  } catch (e) {
+    return DEAD_CODES.has(e?.cause?.code);
   } finally {
     clearTimeout(t);
   }
@@ -118,13 +127,17 @@ async function main() {
   if (CHECK) {
     console.log(`Checking ${list.length} channels…`);
     let done = 0;
+    let dropped = 0;
     await pool(list, 48, async (ch) => {
       const ok = [];
-      for (const s of ch.sources) if (await alive(s.url, s.ua, s.ref)) ok.push(s);
+      for (const s of ch.sources) if (!(await isDead(s.url, s.ua, s.ref))) ok.push(s);
+      if (ok.length < ch.sources.length) dropped += ch.sources.length - ok.length;
       ch.sources = ok;
       if (++done % 500 === 0) console.log(`  ${done}/${list.length}`);
     });
+    const before = list.length;
     list = list.filter((c) => c.sources.length);
+    console.log(`Dropped ${dropped} dead links; ${before - list.length} channels had none left.`);
   }
 
   list.sort((a, b) => a.name.localeCompare(b.name));
@@ -169,9 +182,7 @@ async function main() {
     for (const s of ch.sources)
       if (s.url.startsWith("http:") || s.ua || s.ref) {
         try {
-          const host = new URL(s.url).host;
-          // Cloudflare Workers refuse bare IP addresses, so leave them out.
-          if (!/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(host)) proxyHosts.add(host);
+          proxyHosts.add(new URL(s.url).host);
         } catch {}
       }
   await writeFile(path.join(outDir, "proxy-hosts.json"), JSON.stringify([...proxyHosts].sort()));

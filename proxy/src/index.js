@@ -56,15 +56,14 @@ export default {
     const range = request.headers.get("Range");
     if (range) headers.set("Range", range);
 
-    let upstream;
+    let upstream, finalUrl;
     try {
-      upstream = await fetch(t.toString(), { method: request.method, headers, redirect: "follow" });
+      ({ res: upstream, url: finalUrl } = await fetchFollow(t.toString(), { method: request.method, headers }));
     } catch (e) {
       return text(`Upstream error: ${e.message}`, 502, cors);
     }
 
     const type = upstream.headers.get("Content-Type") || "";
-    const finalUrl = upstream.url || t.toString();
     const looksPlaylist = /mpegurl/i.test(type) || /\.m3u8?(\?|$)/i.test(finalUrl) || /\.m3u8?(\?|$)/i.test(target);
 
     if (upstream.ok && looksPlaylist && request.method === "GET") {
@@ -89,6 +88,29 @@ export default {
     return new Response(upstream.body, { status: upstream.status, headers: out });
   },
 };
+
+// Workers may not fetch bare IP addresses (error 1003), so reach them through sslip.io,
+// a public DNS name that resolves "1.2.3.4.sslip.io" to 1.2.3.4. Redirects are followed by
+// hand so a redirect to a bare IP gets the same treatment.
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+function reachable(url) {
+  const u = new URL(url);
+  if (IPV4.test(u.hostname)) u.hostname = `${u.hostname}.sslip.io`;
+  return u.toString();
+}
+
+async function fetchFollow(url, init) {
+  let current = reachable(url);
+  for (let hop = 0; hop < 6; hop++) {
+    const res = await fetch(current, { ...init, redirect: "manual" });
+    const loc = res.status >= 300 && res.status < 400 && res.headers.get("Location");
+    if (!loc) {
+      return { res, url: current };
+    }
+    current = reachable(new URL(loc, current).toString());
+  }
+  throw new Error("Too many redirects");
+}
 
 async function allowedHosts(env) {
   const now = Date.now();
