@@ -7,13 +7,15 @@ import type { Channel } from "@/lib/data";
 // Stream proxy (Cloudflare Worker in proxy/), set at build time. Empty = no proxy.
 const PROXY = (process.env.NEXT_PUBLIC_PROXY_URL || "").replace(/\/$/, "");
 
-type Status = "loading" | "playing" | "error" | "insecure";
+type Status = "loading" | "playing" | "error" | "insecure" | "blocked";
 
 // Mount with key={channel.id} so source state resets per channel.
 export default function Player({ channel, onClose }: { channel: Channel; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [idx, setIdx] = useState(0);
   const [playingAt, setPlayingAt] = useState<number | null>(null);
+  // Sources whose server answered 401/403: the provider refuses playback on other sites.
+  const [refused, setRefused] = useState(false);
 
   // Browsers block http media on https pages (mixed content) and cannot set a custom
   // User-Agent / Referer. Such sources go through our stream proxy when one is configured;
@@ -23,7 +25,6 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
     () =>
       channel.sources.map((s) => {
         const http = s.url.startsWith("http:");
-        // Cloudflare Workers cannot fetch bare IP addresses, so those skip the proxy.
         if (PROXY && ((secure && http) || s.ua || s.ref)) {
           const p = new URLSearchParams({ url: s.url });
           if (s.ua) p.set("ua", s.ua);
@@ -38,13 +39,16 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
   const n = sources.length;
   const eff = idx;
 
-  // All sources failed: if any was an http link, it most likely works in the Android app,
-  // which is allowed to play http streams.
+  // All sources failed. A 401/403 means the provider only allows its own sites (the
+  // Android app sends no site name, so it plays there). An http link most likely works
+  // in the app too, which is allowed to play http streams.
   const status: Status =
     eff >= n
-      ? sources.some((s) => "upgraded" in s)
-        ? "insecure"
-        : "error"
+      ? refused
+        ? "blocked"
+        : sources.some((s) => "upgraded" in s)
+          ? "insecure"
+          : "error"
       : playingAt === eff
         ? "playing"
         : "loading";
@@ -74,6 +78,8 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
     if (isHls && Hls.isSupported()) {
       hls = new Hls({ enableWorker: true, lowLatencyMode: true, manifestLoadingMaxRetry: 2 });
       hls.on(Hls.Events.ERROR, (_e, data) => {
+        const code = data.response?.code;
+        if (code === 401 || code === 403) setRefused(true);
         if (data.fatal) fail();
       });
       hls.loadSource(src.url);
@@ -113,7 +119,10 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
           </p>
           <div className="mt-4 flex gap-2">
             <button
-              onClick={() => setIdx(0)}
+              onClick={() => {
+                setRefused(false);
+                setIdx(0);
+              }}
               className="rounded-full bg-white/10 px-5 py-2 text-sm hover:bg-white/20"
             >
               إعادة المحاولة
@@ -122,6 +131,17 @@ export default function Player({ channel, onClose }: { channel: Channel; onClose
               الرجوع للرئيسية
             </button>
           </div>
+        </Overlay>
+      )}
+      {status === "blocked" && (
+        <Overlay>
+          <p className="text-lg font-semibold">شاهد هذه القناة في تطبيق أندرويد</p>
+          <p className="mt-1 max-w-sm text-center text-sm text-white/60">
+            مزوّد هذه القناة لا يسمح بتشغيلها على المواقع الأخرى. التطبيق يشغّلها بدون مشكلة.
+          </p>
+          <button onClick={onClose} className="mt-4 rounded-full bg-emerald-500 px-5 py-2 text-sm text-black hover:bg-emerald-400">
+            الرجوع للرئيسية
+          </button>
         </Overlay>
       )}
       {status === "insecure" && (
